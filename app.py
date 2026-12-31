@@ -3,8 +3,8 @@ import streamlit.components.v1 as components
 import requests
 from bs4 import BeautifulSoup
 import json
-import random
 import os
+import re
 
 # Page Configuration
 st.set_page_config(
@@ -17,13 +17,12 @@ st.set_page_config(
 st.markdown("""
     <style>
     .main { background-color: #f8fafc; color: #1e293b; }
-    
     .hero-container {
         padding: 2rem 1.5rem;
         background: #ffffff;
         border-radius: 12px;
         border: 1px solid #e2e8f0;
-        margin-bottom: 2rem;
+        margin-bottom: 1.5rem;
         box-shadow: 0 1px 3px rgba(0,0,0,0.05);
     }
     .hero-title {
@@ -36,8 +35,6 @@ st.markdown("""
         color: #64748b;
         font-size: 0.95rem;
     }
-
-    /* Primary Action Button */
     .stButton>button {
         width: 100%;
         border-radius: 8px;
@@ -46,34 +43,13 @@ st.markdown("""
         background-color: #0f172a;
         color: white;
         border: none;
-        transition: background-color 0.2s ease;
     }
     .stButton>button:hover {
         background-color: #334155;
     }
-
-    /* Tabs Customization */
-    .stTabs [data-baseweb="tab-list"] {
-        gap: 8px;
-        background-color: #f1f5f9;
-        padding: 6px;
-        border-radius: 8px;
-    }
-    .stTabs [data-baseweb="tab"] {
-        border-radius: 6px;
-        color: #475569;
-        font-weight: 500;
-        padding: 8px 16px;
-    }
-    .stTabs [aria-selected="true"] {
-        background-color: #ffffff !important;
-        color: #0f172a !important;
-        box-shadow: 0 1px 2px rgba(0,0,0,0.05);
-    }
     </style>
 """, unsafe_allow_html=True)
 
-# Hero Header
 st.markdown("""
     <div class="hero-container">
         <div class="hero-title">IG Advisor Content Studio</div>
@@ -82,19 +58,23 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # Secure API Key Loading
-OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY", "")
+OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY", "").strip()
 if not OPENROUTER_API_KEY:
     try:
-        OPENROUTER_API_KEY = st.secrets.get("OPENROUTER_API_KEY", "")
+        OPENROUTER_API_KEY = str(st.secrets.get("OPENROUTER_API_KEY", "")).strip()
     except Exception:
-        pass
+        OPENROUTER_API_KEY = ""
 
-# Exact verbatim clipboard copy button component
+# Session state for persistent campaign output across reruns
+if "campaign_result" not in st.session_state:
+    st.session_state.campaign_result = None
+
 def render_exact_copy_button(text_to_copy, button_key):
     safe_json_text = json.dumps(text_to_copy)
+    safe_id = re.sub(r"[^a-zA-Z0-9_]", "_", button_key)
     html_code = f"""
-    <div style="display: flex; align-items: center; gap: 10px; margin: 6px 0;">
-        <button id="btn_{button_key}" onclick="copyExact_{button_key}()" style="
+    <div style="margin: 6px 0;">
+        <button id="btn_{safe_id}" type="button" onclick="copyExact_{safe_id}()" style="
             background-color: #0f172a;
             color: #ffffff;
             border: none;
@@ -106,39 +86,13 @@ def render_exact_copy_button(text_to_copy, button_key):
             width: 100%;
             height: 44px;
             font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-            transition: background-color 0.2s ease;
         ">Copy Exact Content</button>
     </div>
     <script>
-        function copyExact_{button_key}() {{
+        function copyExact_{safe_id}() {{
             const exactText = {safe_json_text};
-            const btn = document.getElementById("btn_{button_key}");
-            if (navigator.clipboard && navigator.clipboard.writeText) {{
-                navigator.clipboard.writeText(exactText).then(() => {{
-                    const prev = btn.innerText;
-                    btn.innerText = "Copied Exact Content";
-                    btn.style.backgroundColor = "#15803d";
-                    setTimeout(() => {{
-                        btn.innerText = prev;
-                        btn.style.backgroundColor = "#0f172a";
-                    }}, 1800);
-                }}).catch(() => {{
-                    fallbackCopy_{button_key}(exactText, btn);
-                }});
-            }} else {{
-                fallbackCopy_{button_key}(exactText, btn);
-            }}
-        }}
-        function fallbackCopy_{button_key}(text, btn) {{
-            const ta = document.createElement("textarea");
-            ta.value = text;
-            ta.setAttribute("readonly", "");
-            ta.style.position = "fixed";
-            ta.style.opacity = "0";
-            document.body.appendChild(ta);
-            ta.select();
-            try {{
-                document.execCommand("copy");
+            const btn = document.getElementById("btn_{safe_id}");
+            const showSuccess = () => {{
                 const prev = btn.innerText;
                 btn.innerText = "Copied Exact Content";
                 btn.style.backgroundColor = "#15803d";
@@ -146,20 +100,38 @@ def render_exact_copy_button(text_to_copy, button_key):
                     btn.innerText = prev;
                     btn.style.backgroundColor = "#0f172a";
                 }}, 1800);
-            }} catch (e) {{
-                btn.innerText = "Copy Failed";
+            }};
+            const fallback = () => {{
+                try {{
+                    const parentDoc = window.parent && window.parent.document ? window.parent.document : document;
+                    const ta = parentDoc.createElement("textarea");
+                    ta.value = exactText;
+                    ta.style.position = "fixed";
+                    ta.style.opacity = "0";
+                    parentDoc.body.appendChild(ta);
+                    ta.focus();
+                    ta.select();
+                    parentDoc.execCommand("copy");
+                    parentDoc.body.removeChild(ta);
+                    showSuccess();
+                }} catch (e) {{
+                    btn.innerText = "Use Raw Box Below";
+                }}
+            }};
+            if (navigator.clipboard && window.isSecureContext) {{
+                navigator.clipboard.writeText(exactText).then(showSuccess).catch(fallback);
+            }} else {{
+                fallback();
             }}
-            document.body.removeChild(ta);
         }}
     </script>
     """
-    components.html(html_code, height=58)
+    components.html(html_code, height=56)
 
-# Helper to pick clean image without logo/branding keywords
 def find_clean_plain_image(soup, base_url="https://www.ig.ca"):
     blocked_keywords = [
         "logo", "brand", "icon", "sprite", "avatar", "favicon",
-        "header", "footer", "badge", "button", "arrow", "ig-logo", "investors-group"
+        "header", "footer", "badge", "button", "arrow", "ig-logo", "investors-group", "tracking"
     ]
     candidates = []
 
@@ -172,25 +144,14 @@ def find_clean_plain_image(soup, base_url="https://www.ig.ca"):
             continue
 
         full_src = src if src.startswith("http") else f"{base_url}{src if src.startswith('/') else '/' + src}"
-        combined_check = f"{full_src.lower()} {alt} {cls}"
-
-        if any(bad in combined_check for bad in blocked_keywords):
+        combined = f"{full_src.lower()} {alt} {cls}"
+        if any(bad in combined for bad in blocked_keywords):
             continue
 
-        width_attr = img.get("width")
-        height_attr = img.get("height")
         score = 0
-        try:
-            if width_attr and int(str(width_attr).replace("px", "")) >= 300:
+        for kw in ["insight", "article", "editorial", "hero", "banner", "media", "content"]:
+            if kw in full_src.lower():
                 score += 2
-            if height_attr and int(str(height_attr).replace("px", "")) >= 200:
-                score += 2
-        except Exception:
-            pass
-
-        if any(good in full_src.lower() for good in ["insight", "article", "editorial", "hero", "banner", "media", "content"]):
-            score += 3
-
         candidates.append((score, full_src))
 
     if candidates:
@@ -202,11 +163,9 @@ def find_clean_plain_image(soup, base_url="https://www.ig.ca"):
         og_url = og_img["content"].strip()
         if not any(bad in og_url.lower() for bad in blocked_keywords):
             return og_url
-
     return ""
 
-# Dynamic Scraper for Categories and Articles
-@st.cache_data(ttl=600)
+@st.cache_data(ttl=900)
 def fetch_fully_dynamic_ig_data():
     base_category_links = [
         "https://www.ig.ca/en/insights/your-financial-life/tax",
@@ -217,33 +176,29 @@ def fetch_fully_dynamic_ig_data():
         "https://www.ig.ca/en/insights/your-financial-life/value-of-advice",
         "https://www.ig.ca/en/insights/your-financial-life/retirement"
     ]
-    
     dynamic_data = {}
     headers = {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
     }
-    
+
     for cat_url in base_category_links:
         try:
-            parts = cat_url.split('/')
-            cat_name = parts[-1].replace('-', ' ').title()
+            cat_name = cat_url.split("/")[-1].replace("-", " ").title()
             dynamic_data[cat_name] = {"url": cat_url, "articles": []}
-            
             resp = requests.get(cat_url, headers=headers, timeout=6)
             if resp.status_code == 200:
-                soup = BeautifulSoup(resp.text, 'html.parser')
-                seen_titles = set()
-                for a_tag in soup.find_all('a', href=True):
-                    href = a_tag['href']
-                    title = a_tag.get_text().strip()
-                    if '/insights/' in href and len(title) > 15:
-                        full_url = href if href.startswith('http') else f"https://www.ig.ca{href}"
-                        if title not in seen_titles:
-                            seen_titles.add(title)
-                            dynamic_data[cat_name]["articles"].append({"title": title, "url": full_url})
+                soup = BeautifulSoup(resp.text, "html.parser")
+                seen = set()
+                for a_tag in soup.find_all("a", href=True):
+                    href = a_tag["href"]
+                    title = " ".join(a_tag.get_text().split()).strip()
+                    if "/insights/" in href and len(title) > 15 and title not in seen:
+                        seen.add(title)
+                        full_url = href if href.startswith("http") else f"https://www.ig.ca{href}"
+                        dynamic_data[cat_name]["articles"].append({"title": title, "url": full_url})
         except Exception:
             continue
-            
+
     fallback_data = {
         "Tax": {
             "url": "https://www.ig.ca/en/insights/your-financial-life/tax",
@@ -301,22 +256,19 @@ def fetch_fully_dynamic_ig_data():
             ]
         }
     }
-    
+
     for k, v in fallback_data.items():
         if k not in dynamic_data or len(dynamic_data[k]["articles"]) < 2:
             dynamic_data[k] = v
-            
     return dynamic_data
 
 ig_master_data = fetch_fully_dynamic_ig_data()
 
-# Clean Inline Inputs
 st.markdown("### Configuration & Topic Selection")
-c_col1, c_col2 = st.columns(2, gap="medium")
+c_col1, c_col2, c_col3 = st.columns([2, 2, 1], gap="medium")
 
 with c_col1:
-    category_names = list(ig_master_data.keys())
-    selected_category = st.selectbox("Category", category_names)
+    selected_category = st.selectbox("Category", list(ig_master_data.keys()))
 
 with c_col2:
     writing_tone = st.selectbox(
@@ -330,6 +282,9 @@ with c_col2:
         ]
     )
 
+with c_col3:
+    model_mode = st.selectbox("Engine Mode", ["Auto (Free First)", "Gemini Flash"])
+
 p_col1, p_col2 = st.columns(2, gap="medium")
 
 with p_col1:
@@ -342,51 +297,40 @@ with p_col1:
 with p_col2:
     category_articles = ig_master_data[selected_category]["articles"]
     article_dict = {art["title"]: art for art in category_articles}
-    article_titles = list(article_dict.keys())
-
-    selected_article_title = st.selectbox("Official Article Topic", article_titles)
-    selected_article_obj = article_dict.get(
-        selected_article_title,
-        {"title": selected_article_title, "url": ig_master_data[selected_category]["url"]}
-    )
-    exact_source_url = selected_article_obj["url"]
-
-random_seed = random.randint(1, 100)
+    selected_article_title = st.selectbox("Official Article Topic", list(article_dict.keys()))
+    exact_source_url = article_dict[selected_article_title]["url"]
 
 st.markdown("---")
 
-# Helper function to extract individual platform content cleanly
-def extract_platform_content(full_text, platform_name):
-    lines = full_text.split('\n')
-    extracted = []
-    recording = False
-    known_headers = ["### LinkedIn", "### Facebook", "### Instagram", "### TikTok", "### Twitter"]
+def extract_platform_sections(full_text, target_platforms):
+    pattern = re.compile(
+        r"(?:^|\n)\s*(?:#{1,4}\s*|\*\*)?(LinkedIn|Facebook|Instagram|TikTok|Twitter)(?:\*\*)?\s*:?\s*(?:\n|$)",
+        re.IGNORECASE
+    )
+    matches = list(pattern.finditer(full_text))
+    sections = {}
 
-    for line in lines:
-        clean_line = line.strip()
-        if clean_line.lower() == f"### {platform_name}".lower() or clean_line.lower() == f"**{platform_name}**".lower() or clean_line.lower() == f"[{platform_name}]".lower():
-            recording = True
-            continue
-        elif recording and any(clean_line.lower().startswith(h.lower()) for h in known_headers):
-            break
-        elif recording:
-            extracted.append(line)
+    if matches:
+        for idx, match in enumerate(matches):
+            plat = match.group(1).capitalize()
+            if plat == "Tiktok":
+                plat = "TikTok"
+            start = match.end()
+            end = matches[idx + 1].start() if idx + 1 < len(matches) else len(full_text)
+            sections[plat] = full_text[start:end].strip()
 
-    result = "\n".join(extracted).strip()
-    return result if result else full_text
+    result = {}
+    for p in target_platforms:
+        result[p] = sections.get(p, full_text.strip())
+    return result
 
-# Ensure first line is standalone hook/question, followed by newline before body
 def format_hook_first_line(text):
     cleaned = text.strip()
     if not cleaned:
         return cleaned
-
     lines = [ln.strip() for ln in cleaned.split("\n") if ln.strip()]
     if len(lines) >= 2:
-        first_line = lines[0]
-        rest_body = "\n\n".join(lines[1:])
-        return f"{first_line}\n\n{rest_body}"
-
+        return f"{lines[0]}\n\n" + "\n\n".join(lines[1:])
     for sep in ["?", "!", "."]:
         if sep in cleaned:
             idx = cleaned.find(sep) + 1
@@ -394,209 +338,179 @@ def format_hook_first_line(text):
             body = cleaned[idx:].strip()
             if hook and body:
                 return f"{hook}\n\n{body}"
-
     return cleaned
 
-# Enforce strict max character cap while keeping complete words/sentences cleanly
 def enforce_max_chars(text, max_chars):
+    text = text.strip()
     if len(text) <= max_chars:
-        return text.strip()
-
+        return text
     if max_chars <= 100:
-        cleaned = " ".join(text.split()).strip()
-        if len(cleaned) <= max_chars:
-            return cleaned
-        truncated = cleaned[:max_chars]
-        if " " in truncated:
-            candidate = truncated.rsplit(" ", 1)[0].strip()
-            if candidate:
-                return candidate
-        return truncated.strip()
-
+        compact = " ".join(text.split()).strip()
+        if len(compact) <= max_chars:
+            return compact
+        cut = compact[:max_chars]
+        return cut.rsplit(" ", 1)[0].strip() if " " in cut else cut.strip()
     truncated = text[:max_chars]
-    for delimiter in ["\n\n", "\n", ". ", "? ", "! ", " "]:
-        idx = truncated.rfind(delimiter)
+    for delim in ["\n\n", "\n", ". ", "? ", "! ", " "]:
+        idx = truncated.rfind(delim)
         if idx > int(max_chars * 0.7):
-            end_idx = idx + len(delimiter) if delimiter in [". ", "? ", "! "] else idx
+            end_idx = idx + len(delim) if delim in [". ", "? ", "! "] else idx
             return truncated[:end_idx].strip()
     return truncated.strip()
 
-# Smart API caller with automatic fallback to free models if credits run low
-def call_openrouter_with_fallback(api_key, prompt_text):
+def call_openrouter(api_key, prompt_text, mode):
     headers = {
-        "Authorization": f"Bearer {api_key.strip()}",
+        "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
         "HTTP-Referer": "https://ig-content-studio.onrender.com",
         "X-Title": "IG Advisor Content Studio"
     }
-    
-    # Primary fast model (low token footprint) -> Backup free router model
-    models_to_try = [
-        {"model": "google/gemini-2.5-flash", "max_tokens": 1800},
-        {"model": "openrouter/free", "max_tokens": 2200}
-    ]
-    
-    last_error = ""
-    for config in models_to_try:
-        payload = {
-            "model": config["model"],
-            "messages": [{"role": "user", "content": prompt_text}],
-            "max_tokens": config["max_tokens"]
-        }
-        resp = requests.post(
-            "https://openrouter.ai/api/v1/chat/completions",
-            headers=headers,
-            data=json.dumps(payload),
-            timeout=45
-        )
-        if resp.status_code == 200:
-            return resp.json(), config["model"], None
-        elif resp.status_code == 402:
-            # Credit limit hit on paid model -> automatically fall back to openrouter/free
-            last_error = f"({resp.status_code}): {resp.text}"
-            continue
-        else:
-            return None, config["model"], f"API Error ({resp.status_code}): {resp.text}"
-            
-    return None, None, f"API Error {last_error}"
+    if mode == "Auto (Free First)":
+        candidates = [
+            {"model": "openrouter/free", "max_tokens": 2200},
+            {"model": "google/gemini-2.5-flash", "max_tokens": 1600},
+        ]
+    else:
+        candidates = [
+            {"model": "google/gemini-2.5-flash", "max_tokens": 1600},
+            {"model": "openrouter/free", "max_tokens": 2200},
+        ]
 
-# Generation Trigger with button label "Create Content"
+    last_err = ""
+    for cfg in candidates:
+        payload = {
+            "model": cfg["model"],
+            "messages": [{"role": "user", "content": prompt_text}],
+            "max_tokens": cfg["max_tokens"]
+        }
+        try:
+            resp = requests.post(
+                "https://openrouter.ai/api/v1/chat/completions",
+                headers=headers,
+                json=payload,
+                timeout=50
+            )
+            if resp.status_code == 200:
+                data = resp.json()
+                content = data.get("choices", [{}])[0].get("message", {}).get("content", "")
+                if content:
+                    return content, cfg["model"], None
+            last_err = f"API Error ({resp.status_code}): {resp.text[:300]}"
+            if resp.status_code not in (402, 404, 429, 502, 503):
+                break
+        except Exception as e:
+            last_err = f"Request failed on {cfg['model']}: {e}"
+    return None, None, last_err
+
 if st.button("Create Content", type="primary"):
     if not OPENROUTER_API_KEY:
-        st.error("API Key missing! Please configure your OpenRouter API Key in environment variables.")
+        st.error("OPENROUTER_API_KEY missing. Add it in Render Environment Variables.")
     elif not platforms:
-        st.warning("Please select at least one social media platform.")
+        st.warning("Select at least one target platform.")
     else:
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+        }
+        article_text = ""
+        banner_image_url = ""
         try:
-            with st.spinner(f"Processing '{selected_article_title}' and crafting human posts..."):
-                headers = {
-                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
-                }
-                article_text = ""
-                banner_image_url = ""
-                
-                try:
-                    resp = requests.get(exact_source_url, headers=headers, timeout=8)
-                    if resp.status_code == 200:
-                        soup = BeautifulSoup(resp.text, 'html.parser')
-                        paragraphs = soup.find_all('p')
-                        article_text = "\n\n".join([p.get_text(" ", strip=True) for p in paragraphs if p.get_text(strip=True)])
-                        banner_image_url = find_clean_plain_image(soup)
-                except Exception:
-                    pass
+            resp = requests.get(exact_source_url, headers=headers, timeout=8)
+            if resp.status_code == 200:
+                soup = BeautifulSoup(resp.text, "html.parser")
+                paragraphs = [p.get_text(" ", strip=True) for p in soup.find_all("p") if p.get_text(" ", strip=True)]
+                article_text = "\n\n".join(paragraphs)
+                banner_image_url = find_clean_plain_image(soup)
+        except Exception:
+            pass
 
-                if not article_text.strip():
-                    article_text = f"Official IG Insights article titled '{selected_article_title}' under {selected_category} category."
+        if not article_text.strip():
+            article_text = f"Official IG Insights article titled '{selected_article_title}' under {selected_category}."
 
-                tone_map = {
-                    "Advisor Speaking": (
-                        "Speak directly like a real financial advisor giving a live talk or sitting across the table with a client. "
-                        "Use natural spoken cadence, clear guidance, real-world perspective, and warm authority while staying grounded in the source article."
-                    ),
-                    "Hook & Question Driven": (
-                        "Open with a compelling question or hook on line 1 to pull the reader into the full piece, "
-                        "followed on a new line by a natural, human-sounding breakdown of the article's core points."
-                    ),
-                    "Professional & Empathetic": (
-                        "Write with calm expertise and genuine empathy for everyday financial decisions, using clear human prose."
-                    ),
-                    "Conversational & Human": (
-                        "Write as a thoughtful, relatable human sharing practical insights naturally without stiff jargon."
-                    ),
-                    "Thought Leadership": (
-                        "Write with clear strategic perspective and nuanced insights drawn directly from the source article."
-                    )
-                }
+        tone_map = {
+            "Advisor Speaking": "Speak like a real financial advisor giving a calm, authoritative talk to a client.",
+            "Hook & Question Driven": "Open with a sharp hook or question on line 1, then break down the article naturally.",
+            "Professional & Empathetic": "Write with calm expertise and empathy for everyday financial decisions.",
+            "Conversational & Human": "Write as a thoughtful, relatable human with natural phrasing.",
+            "Thought Leadership": "Share strategic perspective grounded strictly in the article."
+        }
 
-                tone_guidance = tone_map.get(writing_tone, tone_map["Advisor Speaking"])
+        prompt = f"""
+You are an experienced human financial advisor writing social media posts based strictly on the article below.
+Target platforms: {', '.join(platforms)}.
 
-                prompt = f"""
-                You are an experienced human financial advisor creating social media content based strictly on the original source article below.
-                Requested platforms: {', '.join(platforms)}.
+Article Title: {selected_article_title}
+Article Content:
+{article_text[:2000]}
 
-                Official Source Article Title: {selected_article_title}
-                Original Article Content:
-                {article_text[:2200]}
+Writing Tone: {writing_tone} ({tone_map.get(writing_tone, '')})
 
-                Selected Writing Tone: {writing_tone}
-                Tone Instructions: {tone_guidance}
-                Variation Seed: {random_seed}
+Rules:
+1. ZERO emojis anywhere.
+2. Line 1 MUST be a standalone hook or question, followed by a blank line before the body.
+3. LinkedIn, Facebook, Instagram: <= 2500 characters each, include key takeaways, bullet points, and hashtags. No URLs or sales CTAs.
+4. TikTok, Twitter: <= 100 characters each total (including hook and hashtags), directly tied to the article.
+5. Use exact headers: ### LinkedIn, ### Facebook, ### Instagram, ### TikTok, ### Twitter.
+"""
 
-                MANDATORY RULES FOR EVERY RESPONSE:
-                1. ZERO EMOJIS anywhere in any platform's post. Never use emojis or pictographs.
-                2. Line 1 MUST be a standalone hook or thought-provoking question based on the source article—challenging a common assumption or touching a real personal/financial decision without giving away the full answer on line 1.
-                3. Avoid generic yes/no questions like "Do you know..." or robotic openers like "In today's fast-paced world...". Make line 1 specific, sharp, and human.
-                4. Keep line 1 strictly by itself with NO body text on line 1, followed by a blank newline before the body starts on the next line.
-                5. Sound 100% like a real human writer—natural phrasing, smooth transitions, zero robotic AI filler.
-                6. For LinkedIn, Facebook, and Instagram:
-                   - Keep each post complete and strictly AT MOST 2500 characters (less than or equal to 2500 characters) including hashtags.
-                   - Make it substantial, thorough, and grounded in the facts, ideas, and takeaways of the original article above.
-                   - Include important points, clear paragraphs, bullet points, and relevant hashtags at the end, finishing cleanly within 2500 characters. Do NOT include URLs, links, or pushy sales CTAs.
-                7. For TikTok and Twitter:
-                   - Complete the entire post—including hook, core takeaway from the original article, and relevant hashtags—strictly within 100 characters or fewer (less than or equal to 100 characters).
-                8. Separate each requested platform clearly using exact markdown headings:
-                ### LinkedIn
-                [content]
-                ### Facebook
-                [content]
-                ### Instagram
-                [content]
-                ### TikTok
-                [content]
-                ### Twitter
-                [content]
-                """
+        with st.spinner("Crafting platform content..."):
+            raw_output, used_model, err = call_openrouter(OPENROUTER_API_KEY, prompt, model_mode)
 
-                res_data, used_model, err_msg = call_openrouter_with_fallback(OPENROUTER_API_KEY, prompt)
-
-                if res_data:
-                    generated_output = res_data['choices'][0]['message']['content']
-
-                    st.success(f"Content created successfully (Engine: {used_model}).")
-                    
-                    with st.container(border=True):
-                        st.markdown("### Official Source Reference")
-                        st.markdown(f"**Source Article:** [{selected_article_title}]({exact_source_url})")
-                        if banner_image_url:
-                            st.image(banner_image_url, width=300, caption="Clean Article Visual")
-
-                    st.markdown("### Generated Platform Content")
-                    
-                    tabs = st.tabs([f"{p}" for p in platforms])
-                    
-                    for i, plat in enumerate(platforms):
-                        with tabs[i]:
-                            plat_content = extract_platform_content(generated_output, plat)
-                            if plat in ["TikTok", "Twitter"]:
-                                plat_content = enforce_max_chars(plat_content, max_chars=100)
-                                char_limit = 100
-                            else:
-                                plat_content = format_hook_first_line(plat_content)
-                                plat_content = enforce_max_chars(plat_content, max_chars=2500)
-                                char_limit = 2500
-                            
-                            with st.container(border=True):
-                                st.markdown(f"#### {plat} Post")
-                                st.caption(f"Character count: {len(plat_content)} / {char_limit}")
-                                st.divider()
-                                st.markdown(plat_content)
-                            
-                            render_exact_copy_button(plat_content, f"{plat}_{i}_{random_seed}")
-
-                            col_dl, col_cp = st.columns([1, 2])
-                            with col_dl:
-                                st.download_button(
-                                    label=f"Download {plat} (.txt)",
-                                    data=plat_content,
-                                    file_name=f"IG_{plat}_{selected_category.replace(' ', '_')}.txt",
-                                    mime="text/plain",
-                                    key=f"dl_{plat}_{i}_{random_seed}"
-                                )
-                            with col_cp:
-                                with st.expander("Exact Raw Text View"):
-                                    st.text(plat_content)
+        if err or not raw_output:
+            st.error(err or "Empty response from model.")
+        else:
+            parsed = extract_platform_sections(raw_output, platforms)
+            final_posts = {}
+            for p in platforms:
+                txt = parsed.get(p, "")
+                if p in ["TikTok", "Twitter"]:
+                    final_posts[p] = enforce_max_chars(txt, 100)
                 else:
-                    st.error(err_msg)
+                    final_posts[p] = enforce_max_chars(format_hook_first_line(txt), 2500)
 
-        except Exception as e:
-            st.error(f"An error occurred: {e}")
+            st.session_state.campaign_result = {
+                "model": used_model,
+                "title": selected_article_title,
+                "url": exact_source_url,
+                "category": selected_category,
+                "image": banner_image_url,
+                "posts": final_posts
+            }
+
+# Render persisted result
+res = st.session_state.campaign_result
+if res:
+    st.success(f"Content ready (Engine: {res['model']}).")
+    with st.container(border=True):
+        st.markdown("### Official Source Reference")
+        st.markdown(f"**Source Article:** [{res['title']}]({res['url']})")
+        if res["image"]:
+            st.image(res["image"], width=300, caption="Clean Article Visual")
+
+    st.markdown("### Generated Platform Content")
+    active_plats = list(res["posts"].keys())
+    tabs = st.tabs(active_plats)
+
+    for idx, plat in enumerate(active_plats):
+        with tabs[idx]:
+            content = res["posts"][plat]
+            limit = 100 if plat in ["TikTok", "Twitter"] else 2500
+            with st.container(border=True):
+                st.markdown(f"#### {plat} Post")
+                st.caption(f"Character count: {len(content)} / {limit}")
+                st.divider()
+                st.markdown(content)
+
+            render_exact_copy_button(content, f"{plat}_{idx}")
+
+            col_dl, col_raw = st.columns([1, 2])
+            with col_dl:
+                st.download_button(
+                    label=f"Download {plat} (.txt)",
+                    data=content,
+                    file_name=f"IG_{plat}_{res['category'].replace(' ', '_')}.txt",
+                    mime="text/plain",
+                    key=f"dl_{plat}_{idx}"
+                )
+            with col_raw:
+                with st.expander("Exact Raw Text View"):
+                    st.text_area("Copy manually", value=content, height=140, key=f"raw_{plat}_{idx}")
