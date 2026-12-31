@@ -367,13 +367,16 @@ def call_openrouter(api_key, prompt_text, mode):
     }
     if mode == "Auto (Free First)":
         candidates = [
+            {"model": "google/gemini-2.0-flash-exp:free", "max_tokens": 2200},
+            {"model": "meta-llama/llama-3.3-70b-instruct:free", "max_tokens": 2200},
             {"model": "openrouter/free", "max_tokens": 2200},
             {"model": "google/gemini-2.5-flash", "max_tokens": 1600},
         ]
     else:
         candidates = [
             {"model": "google/gemini-2.5-flash", "max_tokens": 1600},
-            {"model": "openrouter/free", "max_tokens": 2200},
+            {"model": "google/gemini-2.0-flash-exp:free", "max_tokens": 2200},
+            {"model": "meta-llama/llama-3.3-70b-instruct:free", "max_tokens": 2200},
         ]
 
     last_err = ""
@@ -392,11 +395,16 @@ def call_openrouter(api_key, prompt_text, mode):
             )
             if resp.status_code == 200:
                 data = resp.json()
-                content = data.get("choices", [{}])[0].get("message", {}).get("content", "")
+                message = data.get("choices", [{}])[0].get("message", {})
+                content = (message.get("content") or "").strip()
                 if content:
                     return content, cfg["model"], None
+                # Skip reasoning-only / empty responses and try next model
+                last_err = f"Model {cfg['model']} returned empty content, switching..."
+                continue
+
             last_err = f"API Error ({resp.status_code}): {resp.text[:300]}"
-            if resp.status_code not in (402, 404, 429, 502, 503):
+            if resp.status_code not in (400, 402, 404, 429, 502, 503):
                 break
         except Exception as e:
             last_err = f"Request failed on {cfg['model']}: {e}"
@@ -417,7 +425,7 @@ if st.button("Create Content", type="primary"):
             resp = requests.get(exact_source_url, headers=headers, timeout=8)
             if resp.status_code == 200:
                 soup = BeautifulSoup(resp.text, "html.parser")
-                paragraphs = [p.get_text(" ", strip=True) for p in soup.find_all("p") if p.get_text(" ", strip=True)]
+                paragraphs = [p.get_text(" ", strip=True) for p in soup.find_all("p") if p.get_text(strip=True)]
                 article_text = "\n\n".join(paragraphs)
                 banner_image_url = find_clean_plain_image(soup)
         except Exception:
@@ -446,10 +454,11 @@ Writing Tone: {writing_tone} ({tone_map.get(writing_tone, '')})
 
 Rules:
 1. ZERO emojis anywhere.
-2. Line 1 MUST be a standalone hook or question, followed by a blank line before the body.
-3. LinkedIn, Facebook, Instagram: <= 2500 characters each, include key takeaways, bullet points, and hashtags. No URLs or sales CTAs.
-4. TikTok, Twitter: <= 100 characters each total (including hook and hashtags), directly tied to the article.
-5. Use exact headers: ### LinkedIn, ### Facebook, ### Instagram, ### TikTok, ### Twitter.
+2. Line 1 MUST be a standalone hook or thought-provoking question based on the article—challenging a common assumption or real financial decision—followed by a blank line before the body starts.
+3. Avoid generic yes/no questions like "Do you know..." or robotic openers.
+4. LinkedIn, Facebook, Instagram: <= 2500 characters each, rich and thorough like the original article, include key takeaways, bullet points, and hashtags. No URLs or sales CTAs.
+5. TikTok, Twitter: <= 100 characters each total (including hook and hashtags), directly tied to the article.
+6. Use exact headers: ### LinkedIn, ### Facebook, ### Instagram, ### TikTok, ### Twitter.
 """
 
         with st.spinner("Crafting platform content..."):
