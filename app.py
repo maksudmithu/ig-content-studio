@@ -283,7 +283,7 @@ with c_col2:
     )
 
 with c_col3:
-    model_mode = st.selectbox("Engine Mode", ["Auto (Free First)", "Gemini Flash"])
+    model_mode = st.selectbox("Engine Mode", ["Auto (Free First)", "Gemini Flash (Latest)"])
 
 p_col1, p_col2 = st.columns(2, gap="medium")
 
@@ -367,16 +367,16 @@ def call_openrouter(api_key, prompt_text, mode):
     }
     if mode == "Auto (Free First)":
         candidates = [
+            {"model": "openrouter/free", "max_tokens": 2200},
             {"model": "google/gemini-2.0-flash-exp:free", "max_tokens": 2200},
             {"model": "meta-llama/llama-3.3-70b-instruct:free", "max_tokens": 2200},
-            {"model": "openrouter/free", "max_tokens": 2200},
-            {"model": "google/gemini-2.5-flash", "max_tokens": 1600},
+            {"model": "google/gemini-2.0-flash-001", "max_tokens": 1600},
         ]
     else:
         candidates = [
-            {"model": "google/gemini-2.5-flash", "max_tokens": 1600},
+            {"model": "google/gemini-2.0-flash-001", "max_tokens": 1600},
+            {"model": "openrouter/free", "max_tokens": 2200},
             {"model": "google/gemini-2.0-flash-exp:free", "max_tokens": 2200},
-            {"model": "meta-llama/llama-3.3-70b-instruct:free", "max_tokens": 2200},
         ]
 
     last_err = ""
@@ -399,7 +399,6 @@ def call_openrouter(api_key, prompt_text, mode):
                 content = (message.get("content") or "").strip()
                 if content:
                     return content, cfg["model"], None
-                # Skip reasoning-only / empty responses and try next model
                 last_err = f"Model {cfg['model']} returned empty content, switching..."
                 continue
 
